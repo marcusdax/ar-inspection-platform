@@ -21,6 +21,7 @@
 - ✅ **CI/CD Pipeline** - Automated testing, building, deployment
 - ✅ **80%+ Test Coverage** - Comprehensive testing suite
 - ✅ **Complete Documentation** - Development, deployment, API docs
+- ✅ **InsightLPR / NVIN Integration** - On-device OCR with KDA fusion (NADE · GIE · BNE)
 
 ---
 
@@ -124,6 +125,7 @@ ar-inspection-platform/
 - **ARAnnotationPanel** - Annotation creation and editing interface
 - **ARHitTestingComponent** - Hit testing and surface detection
 - **ARSceneManager** - Complete AR scene management system
+- **ARPlateOverlay** - InsightLPR plate detection AR overlay (`apps/mobile/src/components/ARPlateOverlay.tsx`)
 
 ### **📊 Analytics Components**
 - **AnalyticsDashboard** - Real-time analytics and business intelligence
@@ -138,10 +140,109 @@ ar-inspection-platform/
 - **AdvancedSecurityService** - Enterprise security and compliance
 - **PerformanceOptimizationService** - Performance monitoring and optimization
 - **ProductionDeploymentService** - Deployment and environment management
+- **InsightLPRBridge** - Mobile bridge to TFLite OCR + NVIN gateway (`apps/mobile/src/services/InsightLPRBridge.ts`)
+- **InsightLPRService** - Backend orchestrator for OCR ingest + KDA fusion (`backend/src/services/InsightLPRService.ts`)
+- **OdasiEngine** - Shared NADE/GIE/BNE inference adapter (`shared/src/services/OdasiEngine.ts`)
 
 ### **🔧 Native Bridges**
 - **ARWorldMapBridge** - iOS ARKit world map integration
 - **ARCoreManager** - Android ARCore bridge and management
+
+---
+
+## 🔍 **INSIGHTLPR OCR ENGINE**
+
+> **InsightLPR / NVIN Field Commander Integration** — license plate intelligence for AR inspection workflows.
+> Reference spec: [`docs/INSIGHTLPR_FIELD_COMMANDER_SPEC.md`](docs/INSIGHTLPR_FIELD_COMMANDER_SPEC.md)
+
+The platform ships with a tightly-integrated InsightLPR engine adapted from the NVIN Field Commander stack. Plate detection runs **on-device** through TensorFlow Lite, fuses results through the **Odasi multi-engine pipeline (NADE · GIE · BNE)**, and applies **Knowledge-Driven Arbitration (KDA)** to produce a single threat score that drives the AR overlay and downstream inspection workflow.
+
+### **📐 Pipeline Architecture**
+
+```
+┌──────────────┐   ┌─────────────┐   ┌────────────┐   ┌─────────────┐   ┌──────────────┐
+│ Camera Frame │──▶│  TFLite OCR │──▶│  NVIN API  │──▶│ Odasi Fusion│──▶│ AR Overlay   │
+│  30 fps RGB  │   │  <200ms inf │   │  hotlist   │   │  KDA arbiter│   │  ARKit/Core  │
+└──────────────┘   └─────────────┘   └────────────┘   └─────────────┘   └──────────────┘
+                          │                  │                │                  │
+                          │                  ▼                ▼                  ▼
+                          │           ┌────────────┐   ┌─────────────┐   ┌──────────────┐
+                          └─────────▶│  QRC Vault │   │  DTA Contract│   │ ERP Push     │
+                                      │  AES-256   │   │   Polygon    │   │ Salesforce   │
+                                      └────────────┘   └─────────────┘   └──────────────┘
+```
+
+### **🔬 Model & Performance**
+
+| Component | Specification | Target Latency |
+|-----------|---------------|----------------|
+| Detector backbone | MobileNetV3-Small (quantized INT8) | 35–55 ms |
+| Recognition head | CNN + BiLSTM + CTC decoder | 80–120 ms |
+| End-to-end OCR | TFLite GPU delegate (Metal/NNAPI) | **< 200 ms** |
+| KDA fusion (backend) | NADE 35% · GIE 30% · BNE 35% | < 60 ms p95 |
+| AR plate anchor | ARKit raycast + ARCore plane match | < 16 ms / frame |
+
+### **🎨 AR Overlay Color Taxonomy**
+
+The `ARPlateOverlay` component renders plate bounding boxes color-coded by KDA verdict:
+
+| Color | Verdict | KDA score | Operator action |
+|-------|---------|-----------|-----------------|
+| 🟢 **Green** | CLEAR | < 0.30 | Auto-log, no action required |
+| 🟡 **Amber** | ANOMALY | 0.30 – 0.74 | Secondary inspection prompted |
+| 🔴 **Red** | HOTLIST HIT | ≥ 0.75 | Dispatch + Magic Moment auto-trigger |
+
+### **🔁 Data Flow**
+
+1. **Capture** — `usePlateDetection` hook samples camera frames at 5 fps for OCR (60 fps for AR rendering).
+2. **OCR (on-device)** — `InsightLPRBridge` runs the TFLite model via the native bridge; outputs candidate plate string + confidence.
+3. **Hash + Lookup** — Plate text is SHA-256 hashed for PII minimisation; backend `lpr.ts` route resolves against Redis hotlist.
+4. **Odasi Fusion** — Backend `InsightLPRService` invokes NADE (anomaly), GIE (geospatial), BNE (behavioural) engines in parallel.
+5. **KDA Arbitration** — Weighted fusion (`shared/src/services/OdasiEngine.ts → fuseKDA()`) produces unified threat score.
+6. **Overlay** — Score + verdict streamed back to `ARPlateOverlay` via WebSocket; AR anchor is locked to plate world position.
+7. **Settlement** — On HOTLIST verdict, `useInspectionReport` writes the evidence bundle (SHA-256), pushes to ERP, and signals the **Field Commander CitizenLedgerDTA** contract on Polygon for auto-payout.
+
+### **🔐 Privacy-by-Design**
+
+- **PII minimisation** — Raw plate text never leaves the device; only SHA-256 hashes traverse the network.
+- **Facial recognition disabled** — The vision pipeline ignores faces (zero-weighted in inference graph).
+- **On-device inference** — 99% of OCR processing is local; cloud calls are limited to NVIN hotlist verification.
+- **Ghost Mode handoff** — When the host Field Commander app is in Ghost Mode, the AR Inspection bridge routes lookups through the same Tor circuit and inherits the Kyber-1024 session key.
+
+### **🔑 Environment Variables**
+
+```bash
+# Mobile app
+INSIGHTLPR_MODEL_PATH=./models/ocr_v1.tflite
+INSIGHTLPR_CONFIDENCE_THRESHOLD=0.85
+INSIGHTLPR_GPU_DELEGATE=true
+
+# Backend
+NVIN_API_URL=https://api.nvin.network/v1
+NVIN_API_KEY=your_nvin_api_key
+ODASI_NADE_URL=https://odasi.nvin.network/nade
+ODASI_GIE_URL=https://odasi.nvin.network/gie
+ODASI_BNE_URL=https://odasi.nvin.network/bne
+
+# DTA bridge to Field Commander
+FIELD_COMMANDER_DTA_CONTRACT=0x...
+POLYGON_RPC_URL=https://polygon-rpc.com
+```
+
+### **📂 Key Source Files**
+
+| Path | Purpose |
+|------|---------|
+| `shared/src/types/nvin.ts` | NVIN/Odasi type definitions |
+| `shared/src/services/OdasiEngine.ts` | KDA fusion implementation |
+| `shared/src/utils/plateUtils.ts` | Plate normalisation + SHA-256 helpers |
+| `apps/mobile/src/services/InsightLPRBridge.ts` | TFLite native bridge |
+| `apps/mobile/src/components/ARPlateOverlay.tsx` | World-locked plate AR HUD |
+| `apps/mobile/src/hooks/usePlateDetection.ts` | Frame sampling + state machine |
+| `apps/mobile/src/hooks/useInspectionReport.ts` | Evidence bundling + ERP push |
+| `backend/src/services/InsightLPRService.ts` | Backend orchestrator |
+| `backend/src/routes/lpr.ts` | REST endpoints (`POST /lpr/scan`, `GET /lpr/hotlist/:hash`) |
+| `docs/INSIGHTLPR_FIELD_COMMANDER_SPEC.md` | Full integration specification |
 
 ---
 
@@ -174,6 +275,13 @@ ar-inspection-platform/
 - **Remote Adjusting** - Expert consultation via shared AR scenes
 - **Fraud Prevention** - Visual verification with AR evidence
 - **Automated Estimation** - AI-powered damage and repair estimates
+
+### **🚓 Vehicle Recovery & NVIN Operations**
+- **License Plate Recognition** - InsightLPR on-device OCR with KDA fusion
+- **Hotlist Matching** - SHA-256 plate hashing → NVIN hotlist lookup
+- **Magic Moment Capture** - 15s pre-roll evidence buffer on hotlist hit
+- **DTA Auto-Payout** - Verified recoveries trigger Polygon smart-contract settlement
+- **Cross-platform AR HUD** - Anomaly badges on AR glasses, Android, iPhone
 
 ### **🏪 Retail & Inventory**
 - **Store Layout Optimization** - AR-based store design and visualization
@@ -241,6 +349,138 @@ npm run analyze:bundle
 - HIPAA compliance: Enabled
 - Audit logging: Active
 ```
+
+---
+
+## 🥽 **AR GLASSES — STEP-BY-STEP DEPLOYMENT GUIDE**
+
+> Walk-through for loading and field-testing the AR Inspection / Field Commander build on **XReal Air 2 Pro / XReal Light** glasses tethered to an **Android host phone** (Samsung Galaxy S24 Ultra or Pixel 8 Pro recommended).
+
+### **🧰 Prerequisites**
+
+**Hardware**
+- Android phone with USB-C DisplayPort Alt-Mode (Galaxy S24, S23, Pixel 8/9 Pro, OnePlus 12+)
+- XReal Air 2 Pro or XReal Light glasses + USB-C cable
+- (Optional) XReal Beam Pro for 6DoF tracking and on-glasses compute
+- Active 5G/Wi-Fi 6 connection for NVIN hotlist sync
+
+**Software**
+- Android 13+ on host phone
+- XReal **Nebula for Android** ≥ v3.4 (from Play Store or `play.google.com/store/apps/details?id=ai.nreal.nebula.android`)
+- Field Commander APK (signed release build) — download from CI artifact or build with `npm run build:android:release`
+- USB debugging enabled (`adb` access required for first install)
+
+### **🪜 Part 1 — Android Host Phone Setup**
+
+1. **Enable Developer Mode**
+   ```bash
+   Settings → About phone → tap "Build number" 7 times
+   Settings → System → Developer options → enable "USB debugging"
+   ```
+
+2. **Verify ARCore is installed**
+   ```bash
+   adb shell pm list packages | grep arcore
+   # Expect: package:com.google.ar.core
+   # If missing: install "Google Play Services for AR" from Play Store
+   ```
+
+3. **Sideload the Field Commander APK**
+   ```bash
+   adb install -r field-commander-release.apk
+   # Or via Play Store internal track if you're on the closed beta
+   ```
+
+4. **Grant runtime permissions**
+   ```bash
+   adb shell pm grant com.marcusdax.fieldcommander android.permission.CAMERA
+   adb shell pm grant com.marcusdax.fieldcommander android.permission.ACCESS_FINE_LOCATION
+   adb shell pm grant com.marcusdax.fieldcommander android.permission.RECORD_AUDIO
+   adb shell pm grant com.marcusdax.fieldcommander android.permission.BLUETOOTH_CONNECT
+   ```
+
+5. **Configure NVIN credentials**
+   - Open Field Commander → **Settings → NVIN**
+   - Paste your `NVIN_API_KEY` and Odasi engine URLs (NADE / GIE / BNE)
+   - Tap **Verify Connection** — you should see a green ✓ within 3 s
+
+6. **Load the OCR model**
+   - **Settings → InsightLPR → Download model**
+   - The TFLite model (`ocr_v1.tflite`, ~28 MB) is fetched from the secure model registry and stored in app-private storage.
+   - Toggle **GPU delegate** ON for sub-200 ms inference
+
+7. **Pair LuminNode swarm (optional)**
+   - **Settings → LuminNode → Scan**
+   - Power on each LuminNode camera (long-press power button until LED is solid blue)
+   - Select up to 12 nodes; the app auto-assigns PRIMARY/RELAY/LEAF roles based on RSSI
+
+### **🪜 Part 2 — XReal Glasses Setup**
+
+1. **Update glasses firmware**
+   - Open **Nebula for Android** → **Device → Check for updates**
+   - Apply any pending firmware. Glasses must be on **firmware ≥ 1.6.0** for 6DoF AR.
+
+2. **Connect glasses to phone**
+   - Plug XReal USB-C cable into the phone.
+   - You should hear a tone and see the desktop image mirrored to the lenses.
+   - In Nebula, select **Air Casting → AR Space**.
+
+3. **Calibrate IPD (Inter-Pupillary Distance)**
+   - Use the IPD slider on the glasses bridge until the test pattern fuses into a single sharp image.
+   - Default IPD: 63 mm; range: 56–72 mm.
+
+4. **Switch Nebula to "AR Space" mode**
+   - In Nebula → **Modes → AR Space**.
+   - This enables 6DoF head tracking and lets Field Commander render world-locked AR.
+
+5. **Configure Field Commander for HUD output**
+   - Field Commander → **Settings → Display → External AR display: ON**
+   - **Render mode → Stereoscopic side-by-side**
+   - **HUD scale → 0.85** (recommended for XReal Air 2 Pro FoV)
+
+### **🪜 Part 3 — First Field Test**
+
+1. **Start a scan session**
+   - Tap the **Scan** tab → **Start Patrol**
+   - Confirm you see the live camera feed on the glasses with the InsightLPR HUD overlay (telemetry strip top, KDA chips top-left, REC indicator top-right).
+
+2. **Verify OCR + KDA pipeline**
+   - Walk past a parked vehicle. Within 200 ms you should see:
+     - Green bounding box on the plate
+     - OCR confidence chip (e.g., `OCR 0.96`)
+     - KDA fusion chip (e.g., `KDA 0.18 ✓`)
+   - If a hotlist hit is simulated (use **Settings → Dev → Inject test plate "7XJR482"**), verify the box turns red and the **HOTLIST HIT** info card appears.
+
+3. **Test Magic Moment capture**
+   - On a hotlist hit, the last 15 s of video + GPS + IMU should auto-freeze.
+   - Open **Log → Magic Moments** to verify the bundle SHA-256 was anchored.
+
+4. **Verify LuminNode swarm**
+   - From the **Swarm** tab, confirm all paired nodes report **MESH OK** with RSSI ≥ -75 dBm.
+   - The radar widget on the AR HUD should show live node positions.
+
+5. **Confirm DTA payout flow** (Polygon Amoy testnet)
+   - Trigger a verified recovery (test plate). Within ~10 s you should see:
+     - DTA queue entry in the right rail
+     - Tx hash on Polygon Amoy explorer
+     - TCR token mint event in the activity log
+
+### **🩺 Troubleshooting**
+
+| Symptom | Fix |
+|---------|-----|
+| Glasses show only mirrored desktop, no AR | Re-enter Nebula → AR Space mode; some phones reset to mirror after sleep |
+| OCR confidence stuck at 0.0 | Tap **Settings → InsightLPR → Reset model**, ensure GPU delegate is ON |
+| KDA always 0.0 | Verify NVIN_API_KEY and that backend `/lpr/scan` route is reachable |
+| LuminNode pairing fails | Toggle BLUETOOTH_CONNECT permission; reset node by holding power 10 s |
+| DTA payout pending forever | Check `POLYGON_RPC_URL` and that the test wallet has Amoy MATIC |
+| AR overlay drifts | Recalibrate IPD; ensure phone's gyro is not in low-power mode |
+
+### **📸 Reference Mockups**
+The Field Commander repo ships rendered references for each form factor:
+- AR glasses HUD: `marcusdax/field-commander → docs/images/ar-glasses-view.svg`
+- Android Pixel 8 Pro: `marcusdax/field-commander → docs/images/android-field-commander.svg`
+- iPhone 16 Pro: `marcusdax/field-commander → docs/images/iphone-field-commander.svg`
 
 ---
 
