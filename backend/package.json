@@ -37,6 +37,11 @@
     "multer": "^2.0.2",
     "aws-sdk": "^2.1490.0",
     "nodemailer": "^7.0.13",
+    "joi": "^18.2.3",
+    "uuid": "^14.0.0",
+    "multer": "^2.1.1",
+    "aws-sdk": "^2.1490.0",
+    "nodemailer": "^9.0.3",
     "geolib": "^3.3.4"
   },
   "devDependencies": {
