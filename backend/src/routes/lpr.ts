@@ -1,14 +1,15 @@
 /**
  * LPR API Routes for AR Inspection Platform
  *
- * POST /v1/sessions           — Create inspection session
- * POST /v1/sessions/:id/detect — Submit plate detection
- * POST /v1/sessions/:id/close  — Close session and get report
- * GET  /v1/sessions/:id        — Get session state
- * POST /v1/hotlist/check       — Check if plate is on hotlist
+ * POST /v1/sessions             — Create inspection session
+ * POST /v1/sessions/:id/detect  — Submit plate detection
+ * POST /v1/sessions/:id/close   — Close session and get Merkle-attested report
+ * GET  /v1/sessions/:id         — Get session state
+ * POST /v1/hotlist/check        — Check if plate is on hotlist
+ * POST /v1/hotlist/register     — Add plate to hotlist
  */
 
-import type { Request, Response } from 'express';
+import { Router, type Request, type Response } from 'express';
 import { insightLPRService } from '../services/InsightLPRService';
 
 export async function createSession(req: Request, res: Response): Promise<void> {
@@ -74,3 +75,21 @@ export async function checkHotlist(req: Request, res: Response): Promise<void> {
   const result = await insightLPRService.checkHotlist(plate_text as string);
   res.json(result);
 }
+
+export async function registerHotlist(req: Request, res: Response): Promise<void> {
+  const { plate_text } = req.body as Record<string, unknown>;
+  if (!plate_text) {
+    res.status(400).json({ error: 'plate_text is required' });
+    return;
+  }
+  const plateHash = insightLPRService.registerHotlistPlate(plate_text as string);
+  res.status(201).json({ registered: true, plateHash });
+}
+
+export const lprRouter = Router();
+lprRouter.post('/sessions', createSession);
+lprRouter.post('/sessions/:id/detect', analyzeDetection);
+lprRouter.post('/sessions/:id/close', closeSession);
+lprRouter.get('/sessions/:id', getSession);
+lprRouter.post('/hotlist/check', checkHotlist);
+lprRouter.post('/hotlist/register', registerHotlist);

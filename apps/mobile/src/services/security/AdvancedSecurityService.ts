@@ -166,9 +166,9 @@ class AdvancedSecurityService {
 
       switch (this.config.encryptionAlgorithm) {
         case 'AES-256':
-          encrypted = CryptoJS.AES.encrypt(dataString, this.currentEncryptionKey.keyData, {
+          encrypted = CryptoJS.AES.encrypt(dataString, CryptoJS.enc.Hex.parse(this.currentEncryptionKey.keyData), {
             iv: iv,
-            mode: CryptoJS.mode.GCM,
+            mode: CryptoJS.mode.CBC,
             padding: CryptoJS.pad.Pkcs7,
           });
           break;
@@ -227,9 +227,9 @@ class AdvancedSecurityService {
 
       switch (encryptedPackage.algorithm) {
         case 'AES-256':
-          decrypted = CryptoJS.AES.decrypt(encryptedPackage.encryptedData, encryptionKey.keyData, {
+          decrypted = CryptoJS.AES.decrypt(encryptedPackage.encryptedData, CryptoJS.enc.Hex.parse(encryptionKey.keyData), {
             iv: iv,
-            mode: CryptoJS.mode.GCM,
+            mode: CryptoJS.mode.CBC,
             padding: CryptoJS.pad.Pkcs7,
           });
           break;

@@ -142,4 +142,6 @@ export interface InspectionReport {
   dtaTriggered: number;
   generatedAt: number;
   exportFormat: 'JSON' | 'PDF' | 'CSV';
+  merkleRootHash?: string;
+  headChainHash?: string;
 }

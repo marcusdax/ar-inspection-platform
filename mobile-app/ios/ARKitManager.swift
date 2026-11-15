@@ -67,14 +67,16 @@ class ARKitManager: NSObject {
   }
 
   @objc func createAnchor(_ position: [String: NSNumber]) -> String? {
-    guard let x = position[0] as? Double,
-          let y = position[1] as? Double,
-          let z = position[2] as? Double else {
+    guard let x = position["x"]?.floatValue,
+          let y = position["y"]?.floatValue,
+          let z = position["z"]?.floatValue else {
       print("Invalid position for anchor")
       return nil
     }
     
-    let anchor = ARAnchor(name: "ar_anchor", transform: matrix_identity_float4x4(rows: [0,0,0,1], [0,1,0,0,0]))
+    var transform = matrix_identity_float4x4
+    transform.columns.3 = SIMD4<Float>(x, y, z, 1.0)
+    let anchor = ARAnchor(name: "ar_anchor", transform: transform)
     
     // Send anchor to native delegate
     sharedInstance.session.add(anchor: anchor)

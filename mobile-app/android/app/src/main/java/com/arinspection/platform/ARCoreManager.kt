@@ -200,9 +200,9 @@ class ARCoreManager(reactContext: ReactApplicationContext) : ReactContextBaseJav
                 return
             }
             
-            val x = position.getDouble("x")
-            val y = position.getDouble("y")
-            val z = position.getDouble("z")
+            val x = position.getDouble("x").toFloat()
+            val y = position.getDouble("y").toFloat()
+            val z = position.getDouble("z").toFloat()
             
             val pose = Pose(floatArrayOf(x, y, z), floatArrayOf(0f, 0f, 0f, 1f))
             val anchor = session!!.createAnchor(pose)
@@ -252,12 +252,12 @@ class ARCoreManager(reactContext: ReactApplicationContext) : ReactContextBaseJav
                 return
             }
             
-            val type = annotation.getString("type")
-            val position = annotation.getDouble("x")
-            val y = annotation.getDouble("y")
-            val z = annotation.getDouble("z")
-            val color = annotation.getString("color")
-            val text = annotation.getString("text")
+            val type = annotation.getString("type") ?: "sphere"
+            val x = annotation.getDouble("x").toFloat()
+            val y = annotation.getDouble("y").toFloat()
+            val z = annotation.getDouble("z").toFloat()
+            val color = annotation.getString("color") ?: "#00FFFF"
+            val text = annotation.getString("text") ?: ""
             
             val pose = Pose(floatArrayOf(x, y, z), floatArrayOf(0f, 0f, 0f, 1f))
             

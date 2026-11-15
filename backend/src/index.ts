@@ -13,6 +13,7 @@ import { createServer } from 'http';
 import { authMiddleware } from './middleware/auth.middleware';
 import { authRoutes } from './routes/auth.routes';
 import { profileRoutes } from './routes/profile.routes';
+import { lprRouter } from './routes/lpr';
 
 const app = express();
 const server = createServer(app);
@@ -42,6 +43,8 @@ app.get('/health', (req, res) => {
 // API routes
 app.use('/api/auth', authRoutes);
 app.use('/api/profile', profileRoutes);
+app.use('/v1', lprRouter);
+app.use('/api/lpr', lprRouter);
 
 // Error handling middleware
 app.use((err: any, req, res, next) => {
